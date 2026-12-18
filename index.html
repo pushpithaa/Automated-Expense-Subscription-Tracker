@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Expense & Subscription Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    }
+    .num {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .neon-card {
+      box-shadow: 0 0 0 1px rgba(255, 20, 147, 0.22), 0 10px 30px -12px rgba(255, 20, 147, 0.22);
+    }
+    .neon-btn {
+      background: linear-gradient(135deg, #ff2e93, #ff6ec7);
+      box-shadow: 0 0 18px rgba(255, 46, 147, 0.45);
+    }
+    .neon-btn:hover {
+      box-shadow: 0 0 26px rgba(255, 46, 147, 0.72);
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-white text-slate-900 antialiased">
+  <div class="mx-auto max-w-6xl px-4 py-8 space-y-6">
+    <!-- Header -->
+    <header class="neon-card flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#ff2e93]/30 bg-white px-6 py-5">
+      <div>
+        <h1 class="text-2xl font-extrabold tracking-tight text-[#ff1493]">Expense & Subscription Tracker</h1>
+        <p class="text-sm text-slate-500">SMS parsing, Supabase persistence, budget alerts, and CSV export</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="dbBadge" class="rounded-full border border-[#ff2e93]/40 bg-[#ff2e93]/10 px-3 py-1 text-xs font-semibold text-[#d60073]">
+          DB: checking...
+        </span>
+        <button id="exportCsvBtn" class="rounded-xl border border-[#ff2e93]/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#d60073] hover:bg-[#ff2e93]/10">
+          Export CSV
+        </button>
+        <button id="refreshBtn" class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#ff2e93] hover:text-[#d60073]">
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <!-- Budget Alert Banner -->
+    <div id="budgetBanner" class="hidden rounded-2xl border px-4 py-3 text-sm font-medium"></div>
+
+    <!-- Upcoming Renewals Strip -->
+    <div id="renewalsStrip" class="hidden rounded-2xl border border-[#ff2e93]/40 bg-[#ff2e93]/10 px-4 py-3 text-xs font-semibold text-[#b80063]"></div>
+
+    <!-- Summary Cards -->
+    <section class="grid grid-cols-1 gap-4 sm:grid-cols-4">
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-4">
+        <p class="text-[11px] font-bold uppercase tracking-widest text-[#ff2e93]">Total Spent</p>
+        <p id="totalSpent" class="num mt-2 text-2xl font-bold text-slate-900">₹0</p>
+      </div>
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-4">
+        <p class="text-[11px] font-bold uppercase tracking-widest text-[#ff2e93]">Active Subscriptions</p>
+        <p id="activeSubsCount" class="num mt-2 text-2xl font-bold text-[#d60073]">0</p>
+      </div>
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-4">
+        <p class="text-[11px] font-bold uppercase tracking-widest text-[#ff2e93]">Monthly Sub Cost</p>
+        <p id="monthlySubCost" class="num mt-2 text-2xl font-bold text-slate-900">₹0</p>
+      </div>
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-4">
+        <label for="budgetInput" class="text-[11px] font-bold uppercase tracking-widest text-[#ff2e93]">Monthly Budget (₹)</label>
+        <div class="mt-2 flex gap-2">
+          <input id="budgetInput" type="number" min="100" step="100" placeholder="5000" class="num w-full rounded-xl border border-[#ff2e93]/30 bg-white px-2.5 py-1 text-sm text-slate-900 focus:border-[#ff1493] focus:outline-none" />
+          <button id="saveBudgetBtn" class="neon-btn rounded-xl px-3 py-1 text-xs font-bold text-white">Set</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SMS Parser + Chart -->
+    <section class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <form id="smsForm" class="neon-card lg:col-span-2 rounded-2xl border border-[#ff2e93]/25 bg-white p-5 space-y-4">
+        <h2 class="text-base font-bold text-slate-900">Auto-Parse Bank / UPI SMS</h2>
+        <textarea
+          id="smsText"
+          rows="4"
+          required
+          placeholder="Debited Rs.250 to Swiggy on 18-12-26 via UPI"
+          class="w-full rounded-xl border border-[#ff2e93]/30 bg-white p-3 text-sm text-slate-900 focus:border-[#ff1493] focus:outline-none"
+        ></textarea>
+        <div class="flex items-center justify-between gap-3">
+          <span id="smsStatus" class="text-xs font-medium text-[#d60073]"></span>
+          <button type="submit" class="neon-btn rounded-xl px-4 py-2 text-sm font-bold text-white">
+            Parse & Save
+          </button>
+        </div>
+      </form>
+
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-5">
+        <h2 class="text-base font-bold text-slate-900 mb-3">Spending by Category</h2>
+        <canvas id="categoryChart" height="220"></canvas>
+      </div>
+    </section>
+
+    <!-- Subscription Form -->
+    <section class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-5">
+      <h2 class="text-base font-bold text-slate-900 mb-4">Add Subscription</h2>
+      <form id="subForm" class="grid grid-cols-1 gap-3 sm:grid-cols-5">
+        <input id="subName" type="text" required placeholder="Spotify" class="rounded-xl border border-[#ff2e93]/30 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#ff1493] focus:outline-none" />
+        <input id="subAmount" type="number" step="0.01" required placeholder="119" class="num rounded-xl border border-[#ff2e93]/30 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#ff1493] focus:outline-none" />
+        <select id="subCycle" class="rounded-xl border border-[#ff2e93]/30 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#ff1493] focus:outline-none">
+          <option value="monthly">monthly</option>
+          <option value="yearly">yearly</option>
+        </select>
+        <input id="subDate" type="date" required value="2026-12-25" class="num rounded-xl border border-[#ff2e93]/30 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#ff1493] focus:outline-none" />
+        <button type="submit" class="neon-btn rounded-xl px-4 py-2 text-sm font-bold text-white">
+          Add Sub
+        </button>
+      </form>
+      <p id="subStatus" class="mt-2 text-xs font-medium text-[#d60073]"></p>
+    </section>
+
+    <!-- Lists -->
+    <section class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-bold text-slate-900">Recent Expenses</h2>
+          <div class="flex gap-2">
+            <input id="searchInput" type="text" placeholder="Search title..." class="rounded-lg border border-[#ff2e93]/30 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-[#ff1493] focus:outline-none" />
+            <select id="categoryFilter" class="rounded-lg border border-[#ff2e93]/30 bg-white px-2 py-1 text-xs text-slate-900 focus:border-[#ff1493] focus:outline-none">
+              <option value="ALL">All Categories</option>
+            </select>
+          </div>
+        </div>
+        <div id="expensesList" class="space-y-2 text-sm"></div>
+      </div>
+
+      <div class="neon-card rounded-2xl border border-[#ff2e93]/25 bg-white p-5">
+        <h2 class="text-base font-bold text-slate-900 mb-3">Subscriptions</h2>
+        <div id="subsList" class="space-y-2 text-sm"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const API = "http://127.0.0.1:8000";
+    let categoryChartInstance = null;
+    let allExpenses = [];
+    let allSubs = [];
+    let latestSummary = null;
+
+    const fmtINR = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+    function getBudget() {
+      return Number(localStorage.getItem("monthly_budget") || 0);
+    }
+
+    function renderBudgetAlert(totalSpent) {
+      const banner = document.getElementById("budgetBanner");
+      const budget = getBudget();
+      if (!budget) {
+        banner.classList.add("hidden");
+        return;
+      }
+      const pct = (totalSpent / budget) * 100;
+      banner.classList.remove(
+        "hidden",
+        "border-amber-300", "bg-amber-50", "text-amber-900",
+        "border-rose-400", "bg-rose-50", "text-rose-900",
+        "border-[#ff2e93]/40", "bg-[#ff2e93]/10", "text-[#b80063]"
+      );
+
+      if (pct >= 100) {
+        banner.classList.add("border-rose-400", "bg-rose-50", "text-rose-900");
+        banner.textContent = `Budget exceeded: ${fmtINR(totalSpent)} spent of ${fmtINR(budget)} (${pct.toFixed(0)}%).`;
+      } else if (pct >= 80) {
+        banner.classList.add("border-amber-300", "bg-amber-50", "text-amber-900");
+        banner.textContent = `Heads up: ${pct.toFixed(0)}% of your ${fmtINR(budget)} monthly budget is used.`;
+      } else {
+        banner.classList.add("border-[#ff2e93]/40", "bg-[#ff2e93]/10", "text-[#b80063]");
+        banner.textContent = `On track: ${fmtINR(totalSpent)} / ${fmtINR(budget)} (${pct.toFixed(0)}%) used.`;
+      }
+    }
+
+    function renderRenewalsStrip(subs) {
+      const strip = document.getElementById("renewalsStrip");
+      const now = new Date();
+      const soon = subs.filter((s) => {
+        if (s.status !== "active" || !s.next_billing_date) return false;
+        const diffDays = (new Date(s.next_billing_date) - now) / (1000 * 60 * 60 * 24);
+        return diffDays >= 0 && diffDays <= 7;
+      });
+      if (!soon.length) {
+        strip.classList.add("hidden");
+        return;
+      }
+      const total = soon.reduce((acc, s) => acc + Number(s.amount || 0), 0);
+      strip.classList.remove("hidden");
+      strip.textContent = `Upcoming in 7 days: ${soon.map((s) => `${s.name} (${fmtINR(s.amount)})`).join(", ")} · Total ${fmtINR(total)}`;
+    }
+
+    function renderCategoryChart(byCategory = {}) {
+      const canvas = document.getElementById("categoryChart");
+      if (!canvas) return;
+      const labels = Object.keys(byCategory);
+      const values = Object.values(byCategory).map((v) => Number(v) || 0);
+      if (categoryChartInstance) categoryChartInstance.destroy();
+
+      categoryChartInstance = new Chart(canvas, {
+        type: "doughnut",
+        data: {
+          labels: labels.length ? labels : ["No Data"],
+          datasets: [{
+            data: values.length ? values : [1],
+            backgroundColor: ["#ff1493", "#ff6ec7", "#ff85a1", "#d60073", "#ffb3d9", "#9d174d"],
+            borderColor: "#ffffff",
+            borderWidth: 2,
+          }],
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { position: "bottom", labels: { color: "#0f172a" } } },
+        },
+      });
+    }
+
+    function syncCategoryOptions(rows) {
+      const sel = document.getElementById("categoryFilter");
+      const current = sel.value;
+      const cats = [...new Set(rows.map((r) => r.category || "General"))];
+      sel.innerHTML = `<option value="ALL">All Categories</option>` + cats.map((c) => `<option value="${c}">${c}</option>`).join("");
+      if (cats.includes(current)) sel.value = current;
+    }
+
+    function renderExpenses() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const cat = document.getElementById("categoryFilter").value;
+      const filtered = allExpenses.filter((r) => {
+        const matchQ = !q || (r.title || "").toLowerCase().includes(q);
+        const matchC = cat === "ALL" || (r.category || "General") === cat;
+        return matchQ && matchC;
+      });
+
+      const box = document.getElementById("expensesList");
+      box.innerHTML = filtered.length
+        ? filtered.map((r) => {
+            const safeId = encodeURIComponent(String(r.id));
+            return `
+              <div class="flex items-center justify-between gap-2 rounded-xl border border-[#ff2e93]/20 bg-white px-3 py-2">
+                <div>
+                  <p class="font-semibold text-slate-900">${r.title}</p>
+                  <p class="text-xs text-slate-500">${r.category || "General"} · ${r.payment_mode || "UPI"} · ${r.date || ""}</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="num font-bold text-[#d60073]">${fmtINR(r.amount)}</span>
+                  <button onclick="deleteExpense('${safeId}')" class="rounded border border-[#ff2e93]/40 bg-white px-2 py-0.5 text-xs font-semibold text-[#d60073] hover:bg-[#ff2e93]/10">Del</button>
+                </div>
+              </div>
+            `;
+          }).join("")
+        : `<p class="text-slate-500">No matching expenses.</p>`;
+    }
+
+    function renderSubscriptions() {
+      const box = document.getElementById("subsList");
+      box.innerHTML = allSubs.length
+        ? allSubs.map((r) => {
+            const safeId = encodeURIComponent(String(r.id));
+            const nextStatus = r.status === "active" ? "paused" : "active";
+            return `
+              <div class="flex items-center justify-between gap-2 rounded-xl border border-[#ff2e93]/20 bg-white px-3 py-2">
+                <div>
+                  <p class="font-semibold text-slate-900">${r.name}</p>
+                  <p class="text-xs text-slate-500">${r.billing_cycle} · Next: ${r.next_billing_date} · ${r.status}</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="num font-bold text-[#ff1493]">${fmtINR(r.amount)}</span>
+                  <button onclick="toggleSub('${safeId}', '${nextStatus}')" class="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 hover:border-[#ff2e93] hover:text-[#d60073]">
+                    ${r.status === "active" ? "Pause" : "Resume"}
+                  </button>
+                  <button onclick="deleteSub('${safeId}')" class="rounded border border-[#ff2e93]/40 bg-white px-2 py-0.5 text-xs font-semibold text-[#d60073] hover:bg-[#ff2e93]/10">Del</button>
+                </div>
+              </div>
+            `;
+          }).join("")
+        : `<p class="text-slate-500">No subscriptions yet.</p>`;
+    }
+
+    async function loadSummary() {
+      const res = await fetch(`${API}/dashboard/summary`);
+      const data = await res.json();
+      latestSummary = data;
+      document.getElementById("dbBadge").textContent = `DB: ${data.database || "unknown"}`;
+      document.getElementById("totalSpent").textContent = fmtINR(data.total_spent);
+      document.getElementById("activeSubsCount").textContent = data.active_subscriptions ?? 0;
+      document.getElementById("monthlySubCost").textContent = fmtINR(data.monthly_sub_cost);
+      renderCategoryChart(data.by_category || {});
+      renderBudgetAlert(data.total_spent || 0);
+    }
+
+    async function loadExpenses() {
+      const res = await fetch(`${API}/expenses`);
+      allExpenses = await res.json();
+      syncCategoryOptions(allExpenses);
+      renderExpenses();
+    }
+
+    async function loadSubscriptions() {
+      const res = await fetch(`${API}/subscriptions`);
+      allSubs = await res.json();
+      renderSubscriptions();
+      renderRenewalsStrip(allSubs);
+    }
+
+    async function deleteExpense(encodedId) {
+      const status = document.getElementById("smsStatus");
+      const res = await fetch(`${API}/expenses/${encodedId}`, { method: "DELETE" });
+      if (!res.ok) {
+        status.textContent = `Expense delete failed (${res.status})`;
+        return;
+      }
+      status.textContent = "Expense deleted.";
+      await refreshAll();
+    }
+
+    async function toggleSub(encodedId, statusVal) {
+      const status = document.getElementById("subStatus");
+      const res = await fetch(`${API}/subscriptions/${encodedId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: statusVal }),
+      });
+      if (!res.ok) {
+        status.textContent = `Update failed (${res.status})`;
+        return;
+      }
+      status.textContent = `Subscription ${statusVal}.`;
+      await refreshAll();
+    }
+
+    async function deleteSub(encodedId) {
+      const status = document.getElementById("subStatus");
+      const res = await fetch(`${API}/subscriptions/${encodedId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const msg = await res.text();
+        status.textContent = `Delete failed (${res.status}): ${msg}`;
+        return;
+      }
+      status.textContent = "Subscription deleted.";
+      await refreshAll();
+    }
+
+    function exportCsv() {
+      const headers = ["id", "title", "amount", "category", "payment_mode", "date"];
+      const lines = [
+        headers.join(","),
+        ...allExpenses.map((e) => headers.map((h) => JSON.stringify(e[h] ?? "")).join(",")),
+      ];
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "expenses.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadSummary(), loadExpenses(), loadSubscriptions()]);
+    }
+
+    document.getElementById("saveBudgetBtn").addEventListener("click", () => {
+      const val = Number(document.getElementById("budgetInput").value || 0);
+      localStorage.setItem("monthly_budget", String(val));
+      renderBudgetAlert(latestSummary?.total_spent || 0);
+    });
+
+    document.getElementById("smsForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = document.getElementById("smsStatus");
+      status.textContent = "Saving...";
+      const text = document.getElementById("smsText").value.trim();
+      const res = await fetch(`${API}/parse-sms`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!res.ok) {
+        status.textContent = `Error: ${res.status}`;
+        return;
+      }
+      document.getElementById("smsText").value = "";
+      status.textContent = "Saved!";
+      await refreshAll();
+    });
+
+    document.getElementById("subForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = document.getElementById("subStatus");
+      status.textContent = "Saving...";
+      const payload = {
+        name: document.getElementById("subName").value.trim(),
+        amount: Number(document.getElementById("subAmount").value),
+        billing_cycle: document.getElementById("subCycle").value,
+        next_billing_date: document.getElementById("subDate").value,
+        status: "active",
+      };
+      const res = await fetch(`${API}/subscriptions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        status.textContent = `Error: ${res.status}`;
+        return;
+      }
+      document.getElementById("subName").value = "";
+      document.getElementById("subAmount").value = "";
+      status.textContent = "Subscription saved!";
+      await refreshAll();
+    });
+
+    document.getElementById("searchInput").addEventListener("input", renderExpenses);
+    document.getElementById("categoryFilter").addEventListener("change", renderExpenses);
+    document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
+    document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+
+    document.getElementById("budgetInput").value = getBudget() || "";
+    refreshAll();
+  </script>
+</body>
+</html>
